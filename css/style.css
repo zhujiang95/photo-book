@@ -1,0 +1,482 @@
+/* ============================================================
+   照片书 photo-book - 小家庭模块（青瓷蓝绿 + 暖纸底 + 相册翻页书）
+   ============================================================ */
+:root {
+  --bg: #f5f2ea;
+  --surface: #fffdf7;
+  --ink: #3a3630;
+  --ink-2: #6b6353;
+  --muted: #99917f;
+  --line: #e3ddcd;
+  --primary: #33747f;
+  --primary-deep: #265a63;
+  --primary-soft: #e0eef0;
+  --danger: #b6482e;
+  --danger-bg: #f9e5de;
+  --radius: 16px;
+  --shadow: 0 6px 24px rgba(56, 48, 38, .10);
+  --shadow-sm: 0 2px 10px rgba(56, 48, 38, .08);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+html, body { height: 100%; }
+
+body {
+  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-size: 14px;
+}
+
+button { font-family: inherit; border: none; background: none; cursor: pointer; color: inherit; }
+input, textarea, select { font-family: inherit; }
+
+/* ===== 顶部栏 ===== */
+.topbar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(135deg, #3f8894 0%, #29616c 100%);
+  color: #eef7f5;
+  box-shadow: 0 2px 12px rgba(35, 74, 82, .18);
+  z-index: 20;
+}
+.tb-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; }
+.brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.brand-seal {
+  width: 36px; height: 36px; flex: none;
+  display: grid; place-items: center;
+  background: #eef7f5;
+  color: #265a63;
+  border-radius: 9px;
+  font-size: 19px;
+  box-shadow: inset 0 0 0 1.5px #265a63;
+}
+.brand-text { min-width: 0; }
+.brand-text h1 { font-size: 17px; line-height: 1.15; letter-spacing: 1px; }
+.brand-text span { font-size: 11px; opacity: .8; }
+.topbar-tools { display: flex; align-items: center; gap: 8px; }
+.icon-btn {
+  width: 34px; height: 34px; flex: none;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .18);
+  color: #eef7f5;
+  font-size: 15px;
+  transition: background .15s;
+}
+.icon-btn:active { background: rgba(255, 255, 255, .32); }
+
+/* ===== 本机模式提示条 ===== */
+.local-hint {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 14px;
+  background: #fdf3e2;
+  color: #8a6a35;
+  border-bottom: 1px solid #ecd9b4;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.local-hint .lh-icon { flex: none; }
+
+/* ===== 常驻工具条（已选数量 + 生成/清空） ===== */
+.pick-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  box-shadow: var(--shadow-sm);
+  z-index: 15;
+}
+.pb-count { font-size: 13px; color: var(--ink-2); white-space: nowrap; }
+.pb-space { flex: 1; }
+
+/* ===== 按钮 ===== */
+.btn {
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 13px;
+  transition: all .15s;
+  white-space: nowrap;
+}
+.btn:active { transform: scale(.96); }
+.btn:disabled { opacity: .45; pointer-events: none; }
+.btn.primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+  font-weight: 600;
+}
+.btn.primary:active { background: var(--primary-deep); }
+
+/* ===== 主视图区 ===== */
+#main { flex: 1; position: relative; overflow: hidden; }
+.scroll-area { height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 12px 12px 90px; }
+
+/* ===== 状态卡片：加载 / 空 / 出错 ===== */
+.state-card {
+  margin: 40px auto 0;
+  max-width: 420px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.7;
+  padding: 0 16px;
+}
+.state-card .state-art { font-size: 40px; margin-bottom: 10px; }
+.state-card .btn { margin-top: 14px; }
+.state-card.error { color: var(--danger); }
+
+/* ===== 相册：月份分组 ===== */
+.month-sec { margin-bottom: 20px; }
+.month-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 4px 10px;
+}
+.month-head .mh-title { font-size: 15.5px; font-weight: 700; color: var(--ink); }
+.month-head .mh-cnt { font-size: 12px; color: var(--muted); }
+.month-head .pb-space { flex: 1; }
+.month-head .mh-all {
+  flex: none;
+  font-size: 12px;
+  color: var(--primary);
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+}
+.month-head .mh-all:active { opacity: .7; }
+
+/* 3 列正方形网格 */
+.photo-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.ph-cell {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #e8e0d2; /* 图片未载入时的暖灰底（暗色模式覆盖） */
+}
+.ph-cell img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+/* 选中态：半透明遮罩 + 对勾角标 */
+.ph-cell .ph-mask {
+  position: absolute;
+  inset: 0;
+  background: rgba(38, 90, 99, .45);
+  opacity: 0;
+  transition: opacity .15s;
+}
+.ph-cell .ph-tick {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: #fff;
+  font-size: 13px;
+  line-height: 22px;
+  text-align: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .25);
+  opacity: 0;
+  transform: scale(.5);
+  transition: all .15s;
+}
+.ph-cell.on .ph-mask { opacity: 1; }
+.ph-cell.on .ph-tick { opacity: 1; transform: scale(1); }
+
+/* ===== 底部弹层（设置） ===== */
+.sheet-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(30, 26, 20, .45);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .2s;
+  z-index: 60;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.sheet-mask.show { opacity: 1; pointer-events: auto; }
+.sheet {
+  width: 100%;
+  max-width: 520px;
+  max-height: 86vh;
+  max-height: 86dvh;
+  overflow-y: auto;
+  background: var(--surface);
+  border-radius: 18px 18px 0 0;
+  padding: 16px 18px calc(18px + env(safe-area-inset-bottom));
+  transform: translateY(100%);
+  transition: transform .22s;
+  box-shadow: var(--shadow);
+}
+.sheet-mask.show .sheet { transform: translateY(0); }
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 16px;
+  margin-bottom: 14px;
+}
+.sheet-close {
+  width: 28px; height: 28px;
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 13px;
+}
+.form-row { margin-bottom: 14px; }
+.form-row label { display: block; font-size: 13px; color: var(--ink-2); margin-bottom: 6px; }
+.form-row input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 14px;
+  outline: none;
+}
+.form-row input:focus { border-color: var(--primary); }
+.form-tip { font-size: 11.5px; line-height: 1.6; color: var(--muted); margin-top: 5px; word-break: break-all; }
+.sheet-ops { display: flex; gap: 10px; margin-top: 4px; }
+.sheet-ops .btn { flex: 1; padding: 11px; font-size: 14px; }
+.sheet-ver { margin-top: 14px; text-align: center; font-size: 11px; color: var(--muted); }
+
+/* ===== 书视图：全屏翻页遮罩 ===== */
+.book-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: #14100c; /* 相册纸深底（暗/亮主题一致） */
+  display: flex;
+  flex-direction: column;
+}
+.book-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  color: #d8d2c6;
+}
+.book-close, .book-export {
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .12);
+  color: #e8e4dc;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.book-close:active, .book-export:active { background: rgba(255, 255, 255, .22); }
+.book-export.busy { opacity: .5; pointer-events: none; }
+.book-indicator { font-size: 12.5px; color: #9a938a; font-variant-numeric: tabular-nums; }
+
+.book-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 6px 14px;
+  touch-action: pan-y; /* 允许纵向滚动，横向滑动留给翻页手势 */
+}
+.book-nav {
+  flex: none;
+  width: 38px;
+  height: 64px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .10);
+  color: #d8d2c6;
+  font-size: 26px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+}
+.book-nav:active { background: rgba(255, 255, 255, .2); }
+.book-nav:disabled { opacity: .25; pointer-events: none; }
+
+/* 书页：3:4 纵向比例，高度受限时按宽缩放 */
+.book-page {
+  position: relative;
+  width: min(100%, calc((100dvh - 118px) * 0.75));
+  max-width: 560px;
+  aspect-ratio: 3 / 4;
+  background: #fffdf7; /* 书页纸白（暗色模式覆盖） */
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, .5);
+}
+
+/* 内容页：2×2 网格 */
+.bp-grid {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 8px;
+  padding: 10px;
+}
+.bp-cell {
+  position: relative;
+  overflow: hidden;
+  background: #e8e0d2;
+}
+.bp-cell img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+/* 加载失败占位：灰块 + 文件名 */
+.bp-cell .bp-fail {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: #d8d2c4;
+  color: #6b6353;
+  font-size: 11px;
+  padding: 8px;
+  text-align: center;
+  word-break: break-all;
+}
+.bp-cell .bp-fail .bp-fail-art { font-size: 22px; opacity: .6; }
+
+/* 封面页：月份大字 + 张数 + 底部年份 */
+.bp-cover {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: #3a3630;
+}
+.bp-cover .bpc-art { font-size: 34px; opacity: .5; }
+.bp-cover .bpc-month { font-size: clamp(34px, 10vw, 58px); font-weight: 700; letter-spacing: 4px; }
+.bp-cover .bpc-count { font-size: 15px; color: #99917f; letter-spacing: 2px; }
+.bp-cover .bpc-line {
+  width: 46px;
+  height: 3px;
+  border-radius: 2px;
+  background: #33747f;
+  margin-top: 6px;
+}
+.bp-cover .bpc-year {
+  position: absolute;
+  bottom: 26px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 14px;
+  color: #99917f;
+  letter-spacing: 6px;
+}
+
+/* 页码（右下角） */
+.bp-num {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, .92);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .55);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/* ===== Toast ===== */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 86px;
+  transform: translateX(-50%) translateY(16px);
+  max-width: 82vw;
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: rgba(38, 32, 24, .88);
+  color: #f2ede2;
+  font-size: 13px;
+  line-height: 1.5;
+  opacity: 0;
+  pointer-events: none;
+  transition: all .22s;
+  z-index: 120;
+  text-align: center;
+  word-break: break-all;
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* ============================================================
+   暗夜模式专项覆盖
+   作用域 html[data-theme="dark"]（由宿主 ../../js/theme.js 写入；独立打开无该属性走亮色）。
+   原则：只换色不动排版尺寸，正文浅色 #e8e4dc 级、次级 #9a938a 级。
+   ============================================================ */
+html[data-theme="dark"] {
+  --bg: #161311;
+  --surface: #211d1a;
+  --ink: #e8e4dc;
+  --ink-2: #cfc8bb;
+  --muted: #9a938a;
+  --line: rgba(255, 255, 255, .10);
+  --primary: #4d98a4;
+  --primary-deep: #3b7c87;
+  --primary-soft: rgba(77, 152, 164, .18);
+  --danger: #e07a6a;
+  --danger-bg: rgba(224, 122, 106, .16);
+  color-scheme: dark; /* 原生滚动条/下拉/输入控件随暗色 */
+}
+html[data-theme="dark"] body { background: #161311; }
+html[data-theme="dark"] .topbar {
+  background: linear-gradient(135deg, #24444b 0%, #1a3238 100%);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, .4);
+}
+html[data-theme="dark"] .brand-seal { background: #24444b; color: #9fd0d8; box-shadow: inset 0 0 0 1.5px #9fd0d8; }
+html[data-theme="dark"] .local-hint { background: #2a251e; color: #d8b98a; border-bottom-color: rgba(255, 255, 255, .08); }
+html[data-theme="dark"] .ph-cell,
+html[data-theme="dark"] .bp-cell { background: #262119; } /* 图片占位暖灰底 */
+html[data-theme="dark"] .bp-cell .bp-fail { background: #2e2822; color: #9a938a; }
+html[data-theme="dark"] .ph-cell .ph-mask { background: rgba(20, 16, 12, .55); }
+html[data-theme="dark"] .book-page { background: #211d1a; } /* 书页纸白 → 暗纸 */
+html[data-theme="dark"] .bp-cover { color: #e8e4dc; }
+html[data-theme="dark"] .bp-cover .bpc-count,
+html[data-theme="dark"] .bp-cover .bpc-year { color: #9a938a; }

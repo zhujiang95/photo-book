@@ -1,0 +1,93 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>照片书</title>
+<link rel="stylesheet" href="css/style.css?v=20261224a">
+<!-- 暗夜模式：theme.js 在头部尽早执行（写入 data-theme 防闪白）；theme-dark.css 提供宿主通用暗色基座，独立部署 404 静默跳过 -->
+<script src="../../js/theme.js"></script>
+<link rel="stylesheet" href="../../css/theme-dark.css?v=1.0.1">
+</head>
+<body>
+
+<!-- 顶部栏 -->
+<header class="topbar">
+  <div class="tb-row">
+    <div class="brand">
+      <div class="brand-seal">📖</div>
+      <div class="brand-text">
+        <h1>照片书</h1>
+        <span id="hdrSub">按月成书 · 勾选照片翻页翻看</span>
+      </div>
+    </div>
+    <div class="topbar-tools">
+      <button class="icon-btn" id="btnSettings" title="设置">⚙</button>
+      <button class="icon-btn" id="btnRefresh" title="刷新">↻</button>
+    </div>
+  </div>
+</header>
+
+<!-- 本机模式提示条：未配置 NAS 数据中心地址时显示（引导去主页设置） -->
+<div class="local-hint" id="localHint" hidden>
+  <span class="lh-icon">🏠</span>
+  <span class="lh-text">尚未设置 NAS 数据中心地址，无法读取照片。请前往「小家庭」主页，点右上角 ⚙ 填写服务器地址。</span>
+</div>
+
+<!-- 常驻工具条：已选数量 + 生成/清空 -->
+<div class="pick-bar" id="pickBar">
+  <span class="pb-count" id="pickCount">已选 0 张</span>
+  <span class="pb-space"></span>
+  <button class="btn" id="btnClearPick" disabled>清空选择</button>
+  <button class="btn primary" id="btnMakeBook" disabled>📖 生成照片书</button>
+</div>
+
+<!-- 主区：相册视图（按月分组 + 3 列网格） -->
+<main id="main">
+  <div class="scroll-area" id="galleryWrap"></div>
+</main>
+
+<!-- 设置弹层 -->
+<div class="sheet-mask" id="settingsMask">
+  <div class="sheet">
+    <div class="sheet-head">
+      <b>设置</b>
+      <button class="sheet-close" id="settingsClose" title="关闭">✕</button>
+    </div>
+    <div class="form-row">
+      <label for="setDir">相册子目录</label>
+      <input id="setDir" type="text" placeholder="留空 = 照片根目录（如 2025/家庭聚会）" autocomplete="off">
+      <div class="form-tip">相对照片根目录的子目录，多级用 / 分隔，如「2025/旅行」。照片根目录由 NAS 端 server.py 同目录的 photos_root.txt 指定。</div>
+    </div>
+    <div class="form-row">
+      <label>数据中心</label>
+      <div class="form-tip" id="setServer">—</div>
+    </div>
+    <div class="sheet-ops">
+      <button class="btn primary" id="setSave">保存并刷新</button>
+    </div>
+    <div class="sheet-ver">照片书 v<span id="setVer">—</span></div>
+  </div>
+</div>
+
+<!-- 书视图：全屏遮罩翻页 -->
+<div class="book-mask" id="bookMask" hidden>
+  <div class="book-top">
+    <button class="book-close" id="bookClose">✕ 关闭</button>
+    <div class="book-indicator" id="bookIndicator">1 / 1</div>
+    <button class="book-export" id="bookExport">⬇ 导出此页</button>
+  </div>
+  <div class="book-stage" id="bookStage">
+    <button class="book-nav" id="bookPrev" title="上一页">‹</button>
+    <div class="book-page" id="bookPage"></div>
+    <button class="book-nav" id="bookNext" title="下一页">›</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<!-- 宿主环境（小家庭加载时存在；独立运行时 404 忽略） -->
+<script src="../../js/host.js?v=1.5.0"></script>
+<script src="js/app.js?v=20261224a"></script>
+</body>
+</html>
