@@ -1,17 +1,21 @@
-/* ===== 照片书 photo-book · 页面交互 =====
- * 相册视图（NAS /api/photos 按年月分组、3 列网格、勾选）→ 书视图（每月封面页 + 2×2 内容页，
- * 左右翻页/滑动）→ 导出此页（canvas 900×1200 → JPEG，Android 桥或浏览器下载）。
- * 服务器地址取自宿主 XJ.getServer()（主页设置）；留空 = 本机模式，仅提示不请求。
- * 本模块无业务数据落盘：仅本地设置 pb_settings_v1 = { dir: '' }。
+/* ===== 照片书 photo-book · 页面交互（v2 年度精选集） =====
+ * 「精选集 / NAS 相册」双视图：
+ *  - 精选集：每年一本照片书的照片收藏夹（store.js 数据层，photo.collection 分区同步）。
+ *    列表 → 详情（按月分组网格、多选移出、设为封面、生成照片书、重命名、删除）
+ *    →「＋ 添加」直连 NAS 相册挑选模式。
+ *  - NAS 相册：v1 浏览体验保留（按月分组、3 列网格、勾选），勾选后「＋ 加入精选集」。
+ *  - 书视图（每月封面页 + 2×2 内容页，左右翻页/滑动）与导出此页（canvas 900×1200 → JPEG）
+ *    复用 v1：openBook(photos) 按传入照片数组生成页序列。
+ * 服务器地址取自宿主 XJ.getServer()（主页设置）；留空 = 本机模式：精选集可离线管理，
+ * 照片显示占位格子；服务器端接口同 v1（/api/photos、/api/photo）。
  */
-window.PB = { version: '1.0.0' };
-
 (function () {
   'use strict';
 
-  var VERSION = window.PB.version;
+  var VERSION = window.PB.version; // 2.0.0，取自 store.js
+  var S = window.PB.store;         // 精选集数据层
   var KEY_SETTINGS = 'pb_settings_v1'; // 本地设置：{ dir: '' } 相册子目录
-  var GRID_TH = 320;        // 相册网格缩略图最长边
+  var GRID_TH = 320;        // 网格缩略图最长边
   var BOOK_TH = 800;        // 书视图页面图片最长边
   var EXPORT_TH = 1200;     // 导出画布取图最长边（NAS 无 PIL 时服务端自动回退原图）
   var MAX_PER_MONTH = 240;  // 单月最多收录照片数（60 页 × 4 张），防一次性渲染/导出卡死
@@ -21,14 +25,19 @@ window.PB = { version: '1.0.0' };
   var PAGE_GAP = 8;         // 书页 2×2 间距（DOM 与画布保持一致）
 
   var state = {
-    server: '',   // 数据中心地址（空 = 本机模式）
-    dir: '',      // 相册子目录（相对照片根目录）
-    photos: [],   // 服务器返回的照片列表
-    groups: [],   // 按月分组结果（渲染后缓存，供全选用）
-    sel: {},      // src -> photo 选中集合
-    pages: [],    // 书页序列
-    pageIndex: 0, // 当前页下标
-    exporting: false
+    server: '',       // 数据中心地址（空 = 本机模式）
+    dir: '',          // 设置里的相册子目录
+    view: 'cols',     // cols 精选集列表 | detail 精选集详情 | album NAS 相册
+    curCol: '',       // 详情当前集 id
+    addMode: '',      // 「＋ 添加」直连目标集 id（空 = 普通相册模式）
+    photos: [],       // 相册视图当前目录全量照片
+    _albumDir: null,  // photos 对应的目录（避免重复拉取）
+    groups: [],       // 当前视图照片按月分组结果
+    sel: {},          // src -> photo 选中集合
+    pages: [],        // 书页序列
+    pageIndex: 0,
+    exporting: false,
+    colFormEdit: ''   // 精选集表单：重命名的集 id，空 = 新建
   };
 
   function $(id) { return document.getElementById(id); }
@@ -48,6 +57,7 @@ window.PB = { version: '1.0.0' };
   }
 
   /* ---------- 本地设置 ---------- */
+  function trimSlash(s) { return String(s || '').trim().replace(/^\/+|\/+$/g, ''); }
   function loadSettings() {
     state.dir = '';
     try {
@@ -55,18 +65,14 @@ window.PB = { version: '1.0.0' };
       if (s && typeof s.dir === 'string') state.dir = trimSlash(s.dir);
     } catch (e) { /* 忽略 */ }
   }
-  function trimSlash(s) { return String(s || '').trim().replace(/^\/+|\/+$/g, ''); }
 
   /* ---------- 数据中心地址（宿主 XJ） ---------- */
-  // 返回 true = 已配置服务器；false = 本机模式（提示条 + 空态，不发请求）
+  // 返回 true = 已配置服务器；false = 本机模式（提示条，不发请求）
   function applyServer() {
     state.server = window.XJ ? window.XJ.getServer() : '';
     var local = !state.server;
     $('localHint').hidden = !local;
     if (local) {
-      $('galleryWrap').innerHTML =
-        '<div class="state-card"><div class="state-art">📷</div>本机模式：尚未设置 NAS 数据中心地址' +
-        '<br>请前往「小家庭」主页，点右上角 ⚙ 填写服务器地址后再来翻照片</div>';
       $('setServer').textContent = '（未设置）请先到「小家庭」主页 ⚙ 填写 NAS 地址';
       return false;
     }
@@ -75,37 +81,49 @@ window.PB = { version: '1.0.0' };
   }
 
   function photoUrl(p, th) {
-    // 照片字节流地址；th 为可选缩略图最长边
+    // 照片字节流地址；th 为可选缩略图最长边；本机模式返回空 → 占位格子
+    if (!state.server) return '';
     var url = state.server + '/api/photo?src=' + encodeURIComponent(p.src);
     return th ? url + '&th=' + th : url;
   }
 
-  /* ---------- 相册读取 ---------- */
-  function loadAlbum() {
-    if (!applyServer()) { updateBar(); return; }
-    $('galleryWrap').innerHTML = '<div class="state-card"><div class="state-art">⏳</div>正在读取照片…</div>';
-    var url = state.server + '/api/photos?dir=' + encodeURIComponent(state.dir);
+  /* ---------- 照片目录读取 ---------- */
+  function fetchPhotos(dir, done) {
+    var url = state.server + '/api/photos?dir=' + encodeURIComponent(trimSlash(dir || ''));
     fetch(url).then(function (r) {
       if (!r.ok) throw new Error('服务端返回 ' + r.status);
       return r.json();
     }).then(function (d) {
       if (!d || d.ok !== true) throw new Error((d && d.err) || '接口返回异常');
-      state.photos = Array.isArray(d.photos) ? d.photos : [];
-      renderGallery();
-      updateBar();
+      done(null, Array.isArray(d.photos) ? d.photos : []);
     })['catch'](function (e) {
-      state.photos = [];
-      $('galleryWrap').innerHTML =
-        '<div class="state-card error"><div class="state-art">📵</div>照片读取失败<br>' +
-        esc(String(e && e.message || e)) +
-        '<br><button type="button" class="btn" id="btnRetry">↻ 重试</button></div>';
-      $('btnRetry').addEventListener('click', loadAlbum);
+      done(e, null);
     });
+  }
+
+  /* ---------- 视图切换 ---------- */
+  function tabState() {
+    var tabs = $('viewTabs').querySelectorAll('.vt-btn');
+    for (var i = 0; i < tabs.length; i++) {
+      var v = tabs[i].getAttribute('data-view');
+      tabs[i].classList.toggle('on', v === state.view || (state.view === 'detail' && v === 'cols'));
+    }
+  }
+  function setView(v) {
+    state.view = v;
+    state.sel = {};
+    tabState();
+    $('colsWrap').hidden = v !== 'cols';
+    $('detailWrap').hidden = v !== 'detail';
+    $('galleryWrap').hidden = v !== 'album';
+    if (v === 'cols') renderCols();
+    if (v === 'album') loadAlbum(false);
+    updateBar();
   }
 
   /* ---------- 按年月分组 ---------- */
   function groupByMonth(list) {
-    // 以照片 ts（毫秒）的年月分组，组按时间降序；组内保持服务端 name 排序
+    // 以照片 ts（毫秒）的年月分组，组按时间降序；组内保持原顺序
     var map = {};
     list.forEach(function (p) {
       var d = new Date(p.ts || 0);
@@ -118,7 +136,167 @@ window.PB = { version: '1.0.0' };
     return Object.keys(map).map(Number).sort(function (a, b) { return b - a; }).map(function (k) { return map[k]; });
   }
 
-  /* ---------- 相册视图渲染 ---------- */
+  /* ---------- 网格渲染（相册 / 精选集详情共用） ---------- */
+  function cellsHtml(photos) {
+    var html = '';
+    photos.forEach(function (p) {
+      var u = photoUrl(p, GRID_TH);
+      html += '<div class="ph-cell' + (state.sel[p.src] ? ' on' : '') + '" data-src="' + esc(p.src) + '">' +
+        (u ? '<img loading="lazy" alt="' + esc(p.name) + '" src="' + esc(u) + '">'
+           : '<div class="ph-none">📷<span>' + esc(p.name) + '</span></div>') +
+        '<div class="ph-mask"></div><div class="ph-tick">✓</div></div>';
+    });
+    return html;
+  }
+  function groupsHtml(groups) {
+    var html = '';
+    groups.forEach(function (g) {
+      html += '<section class="month-sec">' +
+        '<div class="month-head"><span class="mh-title">' + esc(g.label) + '</span>' +
+        '<span class="mh-cnt">' + g.photos.length + ' 张</span><span class="pb-space"></span>' +
+        '<button type="button" class="mh-all" data-all="' + g.key + '">全选</button></div>' +
+        '<div class="photo-grid">' + cellsHtml(g.photos) + '</div></section>';
+    });
+    return html;
+  }
+  // 就地更新某 src 的格子选中态（不重绘防缩略图闪烁）
+  function syncCells(src) {
+    var cells = $('main').querySelectorAll('.ph-cell');
+    for (var i = 0; i < cells.length; i++) {
+      if (cells[i].getAttribute('data-src') === src) cells[i].classList.toggle('on', !!state.sel[src]);
+    }
+  }
+
+  /* ---------- 精选集列表 ---------- */
+  function fmtTs(ts) {
+    if (!ts) return '';
+    var d = new Date(ts);
+    function p(x) { x = String(x); return x.length < 2 ? '0' + x : x; }
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function renderCols() {
+    var wrap = $('colsWrap');
+    var cols = S.collections.slice().sort(function (a, b) { return b.ts - a.ts; });
+    if (!cols.length) {
+      wrap.innerHTML = '<div class="state-card"><div class="state-art">📚</div>还没有精选集<br>' +
+        '每年打印一本照片书：点上方「＋ 新建精选集」开一本，' +
+        '再去「NAS 相册」把想印的照片加进来</div>';
+      return;
+    }
+    var html = '<div class="col-list">';
+    cols.forEach(function (c) {
+      var cu = c.cover ? photoUrl({ src: c.cover }, GRID_TH) : '';
+      html += '<div class="col-card" data-cid="' + esc(c.id) + '">' +
+        '<div class="col-cover">' + (cu
+          ? '<img loading="lazy" alt="" src="' + esc(cu) + '">'
+          : '<span>🖼️</span>') + '</div>' +
+        '<div class="col-info"><b class="col-name">' + esc(c.name) + '</b>' +
+        '<span class="col-meta">' + c.srcs.length + ' 张 · ' + fmtTs(c.ts) + '</span>' +
+        '<span class="col-dir">' + (c.dir ? '📂 ' + esc(c.dir) : '📂 跟随全局设置') + '</span></div>' +
+        '<span class="col-go">›</span></div>';
+    });
+    wrap.innerHTML = html + '</div>';
+  }
+
+  /* ---------- 精选集详情 ---------- */
+  // 集内 src → 照片对象：在线时用目录列表匹配元信息（拍摄时间等），离线/已移动用占位
+  function colPhotos(c, fetched) {
+    var map = {};
+    (fetched || []).forEach(function (p) { map[p.src] = p; });
+    return c.srcs.map(function (s) {
+      return map[s] || { src: s, name: String(s).split('/').pop() || s, ts: 0 };
+    });
+  }
+  function openCol(id) {
+    var c = S.col(id);
+    if (!c) return;
+    state.curCol = id;
+    state.sel = {};
+    state.view = 'detail';
+    tabState();
+    $('colsWrap').hidden = true;
+    $('galleryWrap').hidden = true;
+    $('detailWrap').hidden = false;
+    $('detailWrap').innerHTML = '<div class="state-card"><div class="state-art">⏳</div>正在读取照片…</div>';
+    updateBar();
+    if (!state.server) { renderColDetail(c, null); return; } // 离线：占位渲染
+    fetchPhotos(c.dir || state.dir, function (err, photos) {
+      if (state.curCol !== id) return; // 期间已切走
+      if (err) toast('照片列表读取失败：' + String(err && err.message || err));
+      renderColDetail(S.col(id), err ? null : photos);
+    });
+  }
+  function renderColDetail(c, fetched) {
+    if (!c) return;
+    var wrap = $('detailWrap');
+    var photos = colPhotos(c, fetched);
+    state.groups = groupByMonth(photos);
+    var stat = state.server
+      ? photos.length + ' 张' + (c.dir ? ' · 来源 📂 ' + esc(c.dir) : '')
+      : '离线模式：共 ' + c.srcs.length + ' 张（未连 NAS，显示占位）';
+    var html = '<div class="col-head">' +
+      '<button type="button" class="btn" id="btnColsBack">‹ 返回</button>' +
+      '<b class="col-title">' + esc(c.name) + '</b><span class="pb-space"></span>' +
+      '<button type="button" class="btn" id="btnColEdit" title="重命名">✎ 重命名</button>' +
+      '<button type="button" class="btn" id="btnColToAlbum" title="去 NAS 相册添加">＋ 添加</button>' +
+      '<button type="button" class="btn danger" id="btnColDel" title="删除精选集">🗑</button></div>' +
+      '<div class="col-stat">' + stat + '</div>';
+    html += photos.length
+      ? groupsHtml(state.groups)
+      : '<div class="state-card"><div class="state-art">🖼️</div>精选集还是空的<br>点上方「＋ 添加」去 NAS 相册挑照片</div>';
+    wrap.innerHTML = html;
+  }
+  function deleteCol() {
+    var c = S.col(state.curCol);
+    if (!c) return;
+    if (!window.confirm('删除精选集「' + c.name + '」？\n（NAS 里的照片不受影响）')) return;
+    if (!window.confirm('再次确认：删掉后这些收藏要重新挑选，确定删除？')) return;
+    var name = c.name;
+    S.colRemove(c.id);
+    state.curCol = '';
+    toast('已删除「' + name + '」');
+    setView('cols');
+  }
+
+  /* ---------- NAS 相册视图 ---------- */
+  function albumDir() {
+    // 直连添加模式优先用目标集的来源目录
+    if (state.addMode) {
+      var c = S.col(state.addMode);
+      if (c && c.dir) return c.dir;
+    }
+    return state.dir;
+  }
+  function loadAlbum(force) {
+    if (!applyServer()) {
+      $('galleryWrap').innerHTML =
+        '<div class="state-card"><div class="state-art">📷</div>本机模式：尚未设置 NAS 数据中心地址' +
+        '<br>请前往「小家庭」主页，点右上角 ⚙ 填写服务器地址后再来翻照片</div>';
+      updateBar();
+      return;
+    }
+    var dir = albumDir();
+    if (!force && state._albumDir === dir) { renderGallery(); updateBar(); return; }
+    $('galleryWrap').innerHTML = '<div class="state-card"><div class="state-art">⏳</div>正在读取照片…</div>';
+    fetchPhotos(dir, function (err, photos) {
+      if (err) {
+        state.photos = [];
+        state._albumDir = null;
+        $('galleryWrap').innerHTML =
+          '<div class="state-card error"><div class="state-art">📵</div>照片读取失败<br>' +
+          esc(String(err && err.message || err)) +
+          '<br><button type="button" class="btn" id="btnRetry">↻ 重试</button></div>';
+        var rb = $('btnRetry');
+        if (rb) rb.addEventListener('click', function () { loadAlbum(true); });
+        updateBar();
+        return;
+      }
+      state.photos = photos;
+      state._albumDir = dir;
+      renderGallery();
+      updateBar();
+    });
+  }
   function renderGallery() {
     state.groups = groupByMonth(state.photos);
     var wrap = $('galleryWrap');
@@ -127,27 +305,23 @@ window.PB = { version: '1.0.0' };
         '<br>可点右上角 ⚙ 更换相册子目录，或点 ↻ 刷新</div>';
       return;
     }
-    var html = '';
-    state.groups.forEach(function (g) {
-      html += '<section class="month-sec">' +
-        '<div class="month-head"><span class="mh-title">' + esc(g.label) + '</span>' +
-        '<span class="mh-cnt">' + g.photos.length + ' 张</span><span class="pb-space"></span>' +
-        '<button type="button" class="mh-all" data-all="' + g.key + '">全选</button></div>' +
-        '<div class="photo-grid">';
-      g.photos.forEach(function (p) {
-        html += '<div class="ph-cell' + (state.sel[p.src] ? ' on' : '') + '" data-src="' + esc(p.src) + '">' +
-          '<img loading="lazy" alt="' + esc(p.name) + '" src="' + esc(photoUrl(p, GRID_TH)) + '">' +
-          '<div class="ph-mask"></div><div class="ph-tick">✓</div></div>';
-      });
-      html += '</div></section>';
-    });
-    wrap.innerHTML = html;
+    wrap.innerHTML = groupsHtml(state.groups);
   }
 
   /* ---------- 选中 ---------- */
   function findPhoto(src) {
-    for (var i = 0; i < state.photos.length; i++) {
-      if (state.photos[i].src === src) return state.photos[i];
+    var i, j, arr;
+    if (state.view === 'album') {
+      for (i = 0; i < state.photos.length; i++) {
+        if (state.photos[i].src === src) return state.photos[i];
+      }
+      return null;
+    }
+    for (i = 0; i < state.groups.length; i++) {
+      arr = state.groups[i].photos;
+      for (j = 0; j < arr.length; j++) {
+        if (arr[j].src === src) return arr[j];
+      }
     }
     return null;
   }
@@ -168,8 +342,7 @@ window.PB = { version: '1.0.0' };
       if (allOn) delete state.sel[p.src];
       else state.sel[p.src] = p;
     });
-    // 就地更新格子选中态与按钮文案，不整树重绘（避免缩略图闪烁）
-    var cells = $('galleryWrap').querySelectorAll('.ph-cell');
+    var cells = $('main').querySelectorAll('.ph-cell');
     for (var i = 0; i < cells.length; i++) {
       var src = cells[i].getAttribute('data-src');
       cells[i].classList.toggle('on', !!state.sel[src]);
@@ -177,28 +350,144 @@ window.PB = { version: '1.0.0' };
     btn.textContent = allOn ? '全选' : '取消全选';
     updateBar();
   }
-  function syncCells(src) {
-    var cells = $('galleryWrap').querySelectorAll('.ph-cell');
-    for (var i = 0; i < cells.length; i++) {
-      if (cells[i].getAttribute('data-src') === src) cells[i].classList.toggle('on', !!state.sel[src]);
+
+  /* ---------- 常驻工具条（按视图动态渲染，按钮走 data-act 委托） ---------- */
+  function updateBar() {
+    var bar = $('pickBar');
+    var n = Object.keys(state.sel).length;
+    if (state.view === 'album') {
+      var tName = '';
+      if (state.addMode) {
+        var tc = S.col(state.addMode);
+        tName = tc ? tc.name : '';
+      }
+      bar.innerHTML =
+        '<span class="pb-count">已选 ' + n + ' 张</span><span class="pb-space"></span>' +
+        '<button type="button" class="btn" data-act="clear"' + (n ? '' : ' disabled') + '>清空</button>' +
+        '<button type="button" class="btn primary" data-act="add"' + (n ? '' : ' disabled') + '>' +
+        (state.addMode ? '＋ 加入「' + esc(tName) + '」' : '＋ 加入精选集') + '</button>';
+      return;
+    }
+    if (state.view === 'detail' && state.curCol) {
+      bar.innerHTML =
+        '<span class="pb-count">已选 ' + n + ' 张</span><span class="pb-space"></span>' +
+        (n === 1 ? '<button type="button" class="btn" data-act="cover">⭐ 设为封面</button>' : '') +
+        '<button type="button" class="btn" data-act="remove"' + (n ? '' : ' disabled') + '>移出精选集</button>' +
+        '<button type="button" class="btn primary" data-act="book"' + (n ? '' : ' disabled') + '>📖 生成照片书</button>';
+      return;
+    }
+    // 精选集列表视图：常驻新建入口
+    bar.innerHTML =
+      '<span class="pb-count">📚 ' + S.collections.length + ' 本精选集</span><span class="pb-space"></span>' +
+      '<button type="button" class="btn primary" data-act="newcol">＋ 新建精选集</button>';
+  }
+  function barAction(act) {
+    var srcs = Object.keys(state.sel);
+    if (act === 'newcol') { openColForm(''); return; }
+    if (act === 'clear') {
+      state.sel = {};
+      rerenderSelection();
+      return;
+    }
+    if (act === 'add') {
+      if (!srcs.length) return;
+      if (state.addMode) { addPhotos(state.addMode, srcs); return; }
+      openPicker();
+      return;
+    }
+    if (act === 'remove') {
+      if (!srcs.length || !state.curCol) return;
+      S.colRemovePhotos(state.curCol, srcs); // onChange 会重开详情
+      toast('已移出 ' + srcs.length + ' 张');
+      return;
+    }
+    if (act === 'cover') {
+      if (srcs.length === 1 && S.colSetCover(state.curCol, srcs[0])) toast('已设为封面');
+      return;
+    }
+    if (act === 'book') {
+      var photos = [];
+      srcs.forEach(function (s) { photos.push(state.sel[s]); });
+      openBook(photos);
+      return;
     }
   }
-  function clearSelection() {
-    state.sel = {};
-    renderGallery(); // 重绘以复位「全选」按钮文案
+  // 勾选变化后的复位（清空/加入后）：相册可整树重绘，详情就地清格子（避免占位重绘/重复拉取）
+  function rerenderSelection() {
+    if (state.view === 'album') {
+      renderGallery();
+    } else {
+      var cells = $('main').querySelectorAll('.ph-cell');
+      for (var i = 0; i < cells.length; i++) cells[i].classList.remove('on');
+      var alls = $('main').querySelectorAll('.mh-all');
+      for (var j = 0; j < alls.length; j++) alls[j].textContent = '全选';
+    }
     updateBar();
   }
-  function updateBar() {
-    var n = Object.keys(state.sel).length;
-    $('pickCount').textContent = '已选 ' + n + ' 张';
-    $('btnMakeBook').disabled = n === 0;
-    $('btnClearPick').disabled = n === 0;
+  function addPhotos(colId, srcs) {
+    var n = S.colAddPhotos(colId, srcs);
+    var c = S.col(colId);
+    if (n > 0) {
+      toast('已加入「' + (c ? c.name : '') + '」' + n + ' 张');
+      state.sel = {};
+    } else {
+      toast(c ? '这些照片都已在「' + c.name + '」里' : '加入失败');
+    }
+    if (state.addMode) {
+      var back = state.addMode;
+      state.addMode = '';
+      state._albumDir = null;
+      openCol(back); // 直连模式：加完回到精选集详情
+    } else {
+      rerenderSelection(); // 普通相册模式：复位勾选
+    }
   }
 
-  /* ---------- 书视图：页序列 ---------- */
-  function buildPages() {
-    // 选中照片按月分组 → 每月 1 张封面页 + 每 4 张一页内容页；单月超出 MAX_PER_MONTH 截断并提示
-    var selList = Object.keys(state.sel).map(function (k) { return state.sel[k]; });
+  /* ---------- 加入精选集弹层 ---------- */
+  function openPicker() {
+    var cols = S.collections.slice().sort(function (a, b) { return b.ts - a.ts; });
+    $('colPickList').innerHTML = cols.length
+      ? cols.map(function (c) {
+          return '<button type="button" class="btn col-pick-item" data-cid="' + esc(c.id) + '">' +
+            esc(c.name) + '（' + c.srcs.length + ' 张）</button>';
+        }).join('')
+      : '<div class="form-tip">还没有精选集，点下方按钮新建一本</div>';
+    $('colPickMask').classList.add('show');
+  }
+  function closePicker() { $('colPickMask').classList.remove('show'); }
+
+  /* ---------- 精选集表单（新建 / 重命名） ---------- */
+  function openColForm(editId) {
+    state.colFormEdit = editId || '';
+    var c = state.colFormEdit ? S.col(state.colFormEdit) : null;
+    $('colFormTitle').textContent = c ? '重命名精选集' : '新建精选集';
+    $('colFormName').value = c ? c.name : '';
+    $('colFormDir').value = c ? c.dir : state.dir; // 新建默认带全局目录
+    $('colFormMask').classList.add('show');
+  }
+  function closeColForm() { $('colFormMask').classList.remove('show'); }
+  function saveColForm() {
+    var name = $('colFormName').value.trim();
+    var dir = trimSlash($('colFormDir').value);
+    if (!name) { toast('先给精选集起个名字'); return; }
+    if (state.colFormEdit) {
+      S.colUpdate(state.colFormEdit, { name: name, dir: dir });
+      toast('已保存');
+      closeColForm();
+      return;
+    }
+    var id = S.colAdd({ name: name, dir: dir });
+    toast('已创建「' + name + '」');
+    closeColForm();
+    // 从相册「加入精选集 → 新建」过来：把当前勾选直接加进新集（onChange 已刷新列表）
+    if (id && state.view === 'album' && Object.keys(state.sel).length) {
+      addPhotos(id, Object.keys(state.sel));
+    }
+  }
+
+  /* ---------- 书视图：页序列（复用 v1，按传入照片数组生成） ---------- */
+  function buildPages(selList) {
+    // 照片按月分组 → 每月 1 张封面页 + 每 4 张一页内容页；单月超出 MAX_PER_MONTH 截断并提示
     var groups = groupByMonth(selList);
     var pages = [];
     var truncated = [];
@@ -218,9 +507,8 @@ window.PB = { version: '1.0.0' };
       toast('「' + truncated.join('」「') + '」照片较多，每月最多收录 ' + MAX_PER_MONTH + ' 张');
     }
   }
-  function openBook() {
-    if (!Object.keys(state.sel).length) return;
-    buildPages();
+  function openBook(photosArr) {
+    buildPages(photosArr || []);
     if (!state.pages.length) return;
     state.pageIndex = 0;
     $('bookMask').hidden = false;
@@ -241,14 +529,12 @@ window.PB = { version: '1.0.0' };
     var el = $('bookPage');
     var num = '<div class="bp-num">' + (state.pageIndex + 1) + ' / ' + state.pages.length + '</div>';
     if (p.type === 'cover') {
-      // 封面页：月份大字 + 共 N 张 + 底部年份
       el.innerHTML = '<div class="bp-cover"><div class="bpc-art">📖</div>' +
         '<div class="bpc-month">' + esc(p.label) + '</div>' +
         '<div class="bpc-count">共 ' + p.total + ' 张</div>' +
         '<div class="bpc-line"></div>' +
         '<div class="bpc-year">' + p.year + '</div></div>' + num;
     } else {
-      // 内容页：2×2 cover 裁剪，间距 8px；不足 4 张的尾页留空格
       var html = '<div class="bp-grid">';
       for (var i = 0; i < 4; i++) {
         var ph = p.items[i];
@@ -274,7 +560,7 @@ window.PB = { version: '1.0.0' };
     else if (dx < -50) bookNext(); // 左滑 → 下一页
   }
 
-  /* ---------- 导出此页：canvas 900×1200 → JPEG ---------- */
+  /* ---------- 导出此页：canvas 900×1200 → JPEG（复用 v1） ---------- */
   function loadImg(url) {
     // 载入导出用图；crossOrigin 匿名避免画布被污染导致 toDataURL 抛错；20 秒超时按失败处理
     return new Promise(function (resolve) {
@@ -294,7 +580,6 @@ window.PB = { version: '1.0.0' };
     });
   }
   function drawCover(ctx, img, x, y, w, h) {
-    // cover 裁剪：按目标框比例计算源图中间矩形（与 DOM object-fit:cover 同效果）
     var iw = img.naturalWidth || img.width;
     var ih = img.naturalHeight || img.height;
     if (!iw || !ih) return;
@@ -314,7 +599,6 @@ window.PB = { version: '1.0.0' };
     ctx.restore();
   }
   function paintCover(ctx, page) {
-    // 封面页：纯排版（月份大字 + 共 N 张 + 青瓷短线 + 底部年份）+ 页码
     ctx.fillStyle = '#fffdf7';
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
     ctx.textAlign = 'center';
@@ -332,7 +616,6 @@ window.PB = { version: '1.0.0' };
     paintPageNum(ctx);
   }
   function paintGrid(ctx, page) {
-    // 内容页：2×2 cover 裁剪绘制；失败/超时画灰块 + 文件名；Promise.all 等全部图 onload/onerror
     ctx.fillStyle = '#fffdf7';
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
     var cellW = (CANVAS_W - PAGE_PAD * 2 - PAGE_GAP) / 2;
@@ -367,7 +650,6 @@ window.PB = { version: '1.0.0' };
     });
   }
   function exportName() {
-    // 照片书_YYYYMMDD_第x页.jpg
     var d = new Date();
     var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
     return '照片书_' + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + '_第' + (state.pageIndex + 1) + '页.jpg';
@@ -375,12 +657,10 @@ window.PB = { version: '1.0.0' };
   function saveJpeg(dataUrl) {
     var name = exportName();
     if (window.AndroidBridge && window.AndroidBridge.saveBackupBase64) {
-      // APK WebView：交 Android 桥写入应用备份目录（去 data: 前缀只传 base64）
       var result = window.AndroidBridge.saveBackupBase64(dataUrl.split(',')[1], name);
       toast('已保存：' + result);
       return;
     }
-    // 浏览器：临时 <a download> 触发下载
     var a = document.createElement('a');
     a.href = dataUrl;
     a.download = name;
@@ -438,33 +718,112 @@ window.PB = { version: '1.0.0' };
     try { localStorage.setItem(KEY_SETTINGS, JSON.stringify({ dir: state.dir })); } catch (e) { /* 忽略 */ }
     closeSettings();
     toast('已保存，正在刷新相册…');
-    loadAlbum();
+    state._albumDir = null;
+    if (state.view === 'album') loadAlbum(true);
   }
+
+  /* ---------- 数据变化（本地写 / 同步落地） ---------- */
+  S.onChange = function () {
+    if (state.view === 'cols') {
+      renderCols();
+      updateBar();
+    } else if (state.view === 'detail' && state.curCol) {
+      openCol(state.curCol); // 条数/名称/封面变化 → 重新渲染
+    }
+    // album 视图不受精选集数据影响
+  };
 
   /* ---------- 初始化 ---------- */
   function init() {
     $('setVer').textContent = VERSION;
     loadSettings();
 
+    // 返回小家庭按钮（独立运行时隐藏）
+    $('btnHome').style.display = window.XJ ? '' : 'none';
+    $('btnHome').addEventListener('click', function () { location.href = '../../index.html'; });
+
     $('btnSettings').addEventListener('click', openSettings);
     $('settingsClose').addEventListener('click', closeSettings);
     $('setSave').addEventListener('click', saveSettingsAndRefresh);
     $('settingsMask').addEventListener('click', function (e) { if (e.target === this) closeSettings(); });
+
     $('btnRefresh').addEventListener('click', function () {
       if (!applyServer()) return;
-      loadAlbum();
+      if (state.view === 'album') loadAlbum(true);
+      else if (state.view === 'detail' && state.curCol) openCol(state.curCol);
+      else { renderCols(); toast('已刷新'); }
     });
 
-    // 相册区点击代理：格子 → 勾选/取消；「全选」→ 整组切换
-    $('galleryWrap').addEventListener('click', function (ev) {
-      var allBtn = ev.target.closest ? ev.target.closest('.mh-all') : null;
+    // 视图切换
+    $('viewTabs').addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('.vt-btn') : null;
+      if (!b) return;
+      state.addMode = '';
+      setView(b.getAttribute('data-view'));
+    });
+
+    // 精选集列表：点卡片进详情
+    $('colsWrap').addEventListener('click', function (e) {
+      var card = e.target.closest ? e.target.closest('.col-card') : null;
+      if (card) openCol(card.getAttribute('data-cid'));
+    });
+
+    // 精选集详情：头部按钮 + 网格点击（委托）
+    $('detailWrap').addEventListener('click', function (e) {
+      var t = e.target;
+      if (t.closest('#btnColsBack')) { state.curCol = ''; setView('cols'); return; }
+      if (t.closest('#btnColEdit')) { openColForm(state.curCol); return; }
+      if (t.closest('#btnColToAlbum')) {
+        state.addMode = state.curCol;
+        state.sel = {};
+        state.view = 'album';
+        tabState();
+        $('detailWrap').hidden = true;
+        $('colsWrap').hidden = true;
+        $('galleryWrap').hidden = false;
+        loadAlbum(true);
+        toast('勾选照片后点下方「加入」');
+        return;
+      }
+      if (t.closest('#btnColDel')) { deleteCol(); return; }
+      var allBtn = t.closest('.mh-all');
       if (allBtn) { toggleGroup(parseInt(allBtn.getAttribute('data-all'), 10), allBtn); return; }
-      var cell = ev.target.closest ? ev.target.closest('.ph-cell') : null;
+      var cell = t.closest('.ph-cell');
       if (cell) togglePhoto(cell.getAttribute('data-src'));
     });
 
-    $('btnClearPick').addEventListener('click', clearSelection);
-    $('btnMakeBook').addEventListener('click', openBook);
+    // NAS 相册网格点击
+    $('galleryWrap').addEventListener('click', function (e) {
+      var allBtn = e.target.closest ? e.target.closest('.mh-all') : null;
+      if (allBtn) { toggleGroup(parseInt(allBtn.getAttribute('data-all'), 10), allBtn); return; }
+      var cell = e.target.closest ? e.target.closest('.ph-cell') : null;
+      if (cell) togglePhoto(cell.getAttribute('data-src'));
+    });
+
+    // 常驻工具条（按钮动态渲染，读 data-act）
+    $('pickBar').addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-act]') : null;
+      if (b && !b.disabled) barAction(b.getAttribute('data-act'));
+    });
+
+    // 加入精选集弹层
+    $('colPickList').addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('.col-pick-item') : null;
+      if (!b) return;
+      var srcs = Object.keys(state.sel);
+      closePicker();
+      if (srcs.length) addPhotos(b.getAttribute('data-cid'), srcs);
+    });
+    $('colPickNew').addEventListener('click', function () { closePicker(); openColForm(''); });
+    $('colPickClose').addEventListener('click', closePicker);
+    $('colPickMask').addEventListener('click', function (e) { if (e.target === this) closePicker(); });
+
+    // 精选集表单
+    $('colFormSave').addEventListener('click', saveColForm);
+    $('colFormClose').addEventListener('click', closeColForm);
+    $('colFormMask').addEventListener('click', function (e) { if (e.target === this) closeColForm(); });
+
+    // 书视图
     $('bookClose').addEventListener('click', closeBook);
     $('bookPrev').addEventListener('click', bookPrev);
     $('bookNext').addEventListener('click', bookNext);
@@ -472,8 +831,7 @@ window.PB = { version: '1.0.0' };
     $('bookStage').addEventListener('pointerdown', onStageDown);
     $('bookStage').addEventListener('pointerup', onStageUp);
 
-    updateBar();
-    loadAlbum();
+    setView('cols');
   }
 
   init();

@@ -480,3 +480,121 @@ html[data-theme="dark"] .book-page { background: #211d1a; } /* 书页纸白 → 
 html[data-theme="dark"] .bp-cover { color: #e8e4dc; }
 html[data-theme="dark"] .bp-cover .bpc-count,
 html[data-theme="dark"] .bp-cover .bpc-year { color: #9a938a; }
+
+/* ===== 视图切换 tab（精选集 / NAS 相册） ===== */
+.view-tabs {
+  flex: none;
+  display: flex;
+  gap: 10px;
+  padding: 9px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.vt-btn {
+  flex: 1;
+  padding: 8px 10px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 13.5px;
+  font-weight: 600;
+  transition: all .15s;
+}
+.vt-btn.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+.vt-btn:active { transform: scale(.97); }
+
+/* ===== 精选集列表 ===== */
+.col-list { max-width: 560px; margin: 0 auto; }
+.col-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  box-shadow: var(--shadow-sm);
+  transition: transform .15s;
+}
+.col-card:active { transform: scale(.985); }
+.col-cover {
+  width: 62px;
+  height: 62px;
+  flex: none;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--primary-soft);
+  display: grid;
+  place-items: center;
+  font-size: 24px;
+}
+.col-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.col-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.col-name { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.col-meta { font-size: 12px; color: var(--muted); }
+.col-dir { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.col-go { flex: none; color: var(--muted); font-size: 18px; }
+
+/* ===== 精选集详情头部 ===== */
+.col-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.col-head .col-title {
+  font-size: 16px;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.col-head .pb-space { flex: 1; }
+.col-head .btn { padding: 6px 12px; font-size: 12.5px; }
+.col-head .btn.danger { color: var(--danger); border-color: var(--danger); background: var(--danger-bg); }
+.col-stat { font-size: 12px; color: var(--muted); margin-bottom: 12px; }
+
+/* 离线占位格子（精选集离线 / 照片已从目录移走） */
+.ph-none {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 20px;
+  color: var(--muted);
+  padding: 6px;
+  text-align: center;
+  background: repeating-linear-gradient(45deg, transparent 0 8px, rgba(127, 127, 127, .07) 8px 16px);
+}
+.ph-none span {
+  font-size: 10px;
+  line-height: 1.3;
+  word-break: break-all;
+  max-height: 100%;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+
+/* ===== 加入精选集弹层 ===== */
+.col-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 46vh;
+  overflow-y: auto;
+  margin-bottom: 12px;
+}
+.col-pick-item {
+  text-align: left;
+  padding: 11px 14px;
+  border-radius: 12px;
+  font-size: 13.5px;
+}
