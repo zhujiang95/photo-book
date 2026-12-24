@@ -8,7 +8,7 @@
  * 家庭多端同时编辑同一本的概率低，后推者覆盖可接受）；并发删除可能被旧端"复活"（无墓碑）。
  */
 window.PB = window.PB || {};
-window.PB.version = '2.0.0';
+window.PB.version = '2.0.1';
 
 (function () {
   'use strict';

@@ -363,6 +363,7 @@
       }
       bar.innerHTML =
         '<span class="pb-count">已选 ' + n + ' 张</span><span class="pb-space"></span>' +
+        (state.addMode ? '' : '<button type="button" class="btn" data-act="refresh">↻ 刷新相册</button>') +
         '<button type="button" class="btn" data-act="clear"' + (n ? '' : ' disabled') + '>清空</button>' +
         '<button type="button" class="btn primary" data-act="add"' + (n ? '' : ' disabled') + '>' +
         (state.addMode ? '＋ 加入「' + esc(tName) + '」' : '＋ 加入精选集') + '</button>';
@@ -384,6 +385,7 @@
   function barAction(act) {
     var srcs = Object.keys(state.sel);
     if (act === 'newcol') { openColForm(''); return; }
+    if (act === 'refresh') { loadAlbum(true); return; } // 重新拉取 NAS 相册（照片目录有变化时用）
     if (act === 'clear') {
       state.sel = {};
       rerenderSelection();
@@ -746,13 +748,6 @@
     $('settingsClose').addEventListener('click', closeSettings);
     $('setSave').addEventListener('click', saveSettingsAndRefresh);
     $('settingsMask').addEventListener('click', function (e) { if (e.target === this) closeSettings(); });
-
-    $('btnRefresh').addEventListener('click', function () {
-      if (!applyServer()) return;
-      if (state.view === 'album') loadAlbum(true);
-      else if (state.view === 'detail' && state.curCol) openCol(state.curCol);
-      else { renderCols(); toast('已刷新'); }
-    });
 
     // 视图切换
     $('viewTabs').addEventListener('click', function (e) {
